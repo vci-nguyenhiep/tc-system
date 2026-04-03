@@ -1,0 +1,1153 @@
+---
+description: Các bước triển khai từ domain đến API
+globs:
+alwaysApply: true
+---
+
+# Hướng Dẫn Triển Khai API Theo DDD Pattern
+
+## 🎯 Tổng Quan Quy Trình
+
+Triển khai một API hoàn chỉnh theo **Domain-Driven Design (DDD)** và **Clean Architecture** với 4 bước chính:
+
+```mermaid
+graph TD
+    A[1. Domain Layer] --> B[2. Persistence Layer]
+    B --> C[3. Application Layer]
+    C --> D[4. Presentation Layer]
+    
+    A1[Domain Entities] --> A
+    A2[Domain Events] --> A
+    A3[Business Rules] --> A
+    
+    B1[EF Configurations] --> B
+    B2[Table Names] --> B
+    B3[DbContext] --> B
+    
+    C1[Commands & Queries] --> C
+    C2[Handlers] --> C
+    C3[Validators] --> C
+    
+    D1[Controllers] --> D
+    D2[Request/Response] --> D
+```
+
+---
+
+## 📋 Bước 1: Domain Layer (HRM.Domain)
+
+### 🎯 Mục tiêu
+
+Tạo rich domain model với entities, events, business rules theo DDD pattern.
+
+### 📁 Cấu trúc thư mục
+
+```
+HRM.Domain/{DOMAIN_NAME}/
+├── {AGGREGATE_ROOT}.cs           # Aggregate Root
+├── Entities/                     # Domain Entities
+│   ├── {ENTITY_NAME}.cs
+│   └── ...
+├── Events/                       # Domain Events
+│   ├── {DOMAIN_NAME}CreatedEvent.cs
+│   ├── {DOMAIN_NAME}UpdatedEvent.cs
+│   └── ...
+├── Rules/                        # Business Rules
+│   ├── {RULE_NAME}Rule.cs
+│   └── ...
+├── Enums/                        # Domain Enumerations
+│   └── {ENUM_NAME}.cs
+├── Exceptions/                   # Domain Exceptions
+│   └── {EXCEPTION_NAME}Exception.cs # Luôn luôn phải tạo {DOMAIN_NAME}NotFoundException và kế thừa từ NotFoundException
+└── ValueObjects/                 # Value Objects (nếu có)
+    └── {VALUE_OBJECT}.cs
+```
+
+### ✅ Checklist
+
+- [ ] Tạo **Aggregate Root** kế thừa `EventEntityAuditBase<Guid>` và implement `IAggregateRoot`
+- [ ] Tạo **Domain Entities** kế thừa `EntityAuditBase<Guid>`
+- [ ] Tạo **Domain Events** kế thừa `DomainEvent`
+- [ ] Tạo **Business Rules** implement `IBusinessRule`
+- [ ] Tạo **Enumerations** cho domain
+- [ ] Tạo **Exceptions** cho domain
+- [ ] Implement **Factory Methods** cho object creation
+- [ ] Sử dụng **private setters** để encapsulation
+- [ ] Add **Domain Events** trong business methods
+
+---
+
+## 💾 Bước 2: Persistence Layer (HRM.Persistence)
+
+### 🎯 Mục tiêu
+
+Cấu hình Entity Framework để map domain entities với database tables.
+
+### 📝 2.1 Thêm Table Names
+
+**File**: `HRM.Persistence/Constants/TableNames.cs`
+
+```csharp
+internal static class TableNames
+{
+    // Schema cho module
+    internal const string {MODULE_NAME}Schema = "{MODULE_NAME}";
+    
+    // Table names
+    internal const string {DOMAIN_NAME} = nameof({DOMAIN_NAME});
+    internal const string {ENTITY_NAME} = nameof({ENTITY_NAME});
+}
+```
+
+### ⚙️ 2.2 Entity Configurations
+
+**File**: `HRM.Persistence/Configurations/{DOMAIN_NAME}Configuration.cs`
+
+```csharp
+public class {DOMAIN_NAME}Configuration : IEntityTypeConfiguration<{DOMAIN_NAME}>
+{
+    public void Configure(EntityTypeBuilder<{DOMAIN_NAME}> builder)
+    {
+        builder.ToTable(TableNames.{DOMAIN_NAME}, TableNames.{MODULE_NAME}Schema);
+        
+        builder.HasKey(x => x.Id);
+        
+        // Property configurations
+        builder.Property(x => x.Name)
+            .HasMaxLength(200)
+            .IsRequired();
+            
+        // Relationships
+        builder.HasMany(x => x.{RELATED_ENTITIES})
+            .WithOne()
+            .HasForeignKey(x => x.{FOREIGN_KEY});
+            
+        // Owned entities
+        builder.OwnsOne(x => x.{OWNED_ENTITY}, ownedBuilder =>
+        {
+            ownedBuilder.Property(x => x.Property)
+                .HasColumnName("{COLUMN_NAME}")
+                .HasMaxLength(100);
+        });
+    }
+}
+```
+
+### 🗄️ 2.3 Cập nhật ApplicationDbContext
+
+**File**: `HRM.Persistence/ApplicationDbContext.cs`
+
+```csharp
+public sealed class ApplicationDbContext : DbContext
+{
+    // Chỉ thêm Aggregate Root vào DbSet
+    public DbSet<{DOMAIN_NAME}> {DOMAIN_NAME}s { get; set; }
+}
+```
+
+### ✅ Checklist
+
+- [ ] Thêm table names vào `TableNames.cs`
+- [ ] Tạo **Configuration class** cho mỗi entity
+- [ ] Configure **properties**, **relationships**, **owned entities**
+- [ ] Thêm **DbSet** cho Aggregate Root vào `ApplicationDbContext`
+- [ ] Tạo và apply **migration**
+
+---
+
+## ⚡ Bước 3: Application Layer (HRM.Application)
+
+### 🎯 Mục tiêu
+
+Implement CQRS pattern với Commands, Queries, Handlers và Validators.
+
+### 📁 Cấu trúc thư mục
+
+```
+HRM.Application/UserCases/{API_VERSION}/{DOMAIN_NAME}/
+├── Commands/
+│   └── Command.cs                # All commands
+├── Queries/
+│   └── Query.cs                  # All queries
+├── Handlers/
+│   ├── Create{DOMAIN_NAME}CommandHandler.cs
+│   ├── Update{DOMAIN_NAME}CommandHandler.cs
+│   ├── Delete{DOMAIN_NAME}CommandHandler.cs
+│   ├── Get{DOMAIN_NAME}ByIdQueryHandler.cs
+│   └── Get{DOMAIN_NAME}sQueryHandler.cs
+├── Validators/
+│   ├── Create{DOMAIN_NAME}Validator.cs
+│   ├── Update{DOMAIN_NAME}Validator.cs
+│   └── Get{DOMAIN_NAME}ByIdValidator.cs
+└── Response.cs                   # Response DTOs
+```
+
+### 📝 3.1 Commands & Queries
+
+**File**: `Commands/Command.cs`
+
+```csharp
+public static class Command
+{
+    public record Create{DOMAIN_NAME}Command(/* parameters */) : ICommand;
+    public record Update{DOMAIN_NAME}Command(Guid Id, /* parameters */) : ICommand;
+    public record Delete{DOMAIN_NAME}Command(Guid Id) : ICommand;
+}
+```
+
+**File**: `Queries/Query.cs`
+
+```csharp
+public static class Query
+{
+    public record Get{DOMAIN_NAME}sQuery(
+        string? SearchTerm,
+        string? SortColumn,
+        SortOrder? SortOrder,
+        int PageIndex,
+        int PageSize) : IQuery<PagedResult<Response.{DOMAIN_NAME}Response>>;
+        
+    public record Get{DOMAIN_NAME}ByIdQuery(Guid Id) : IQuery<Response.{DOMAIN_NAME}Response>;
+}
+```
+
+### 🔧 3.2 Command Handlers
+
+**File**: `Handlers/Create{DOMAIN_NAME}CommandHandler.cs`
+
+```csharp
+public sealed class Create{DOMAIN_NAME}CommandHandler : ICommandHandler<Command.Create{DOMAIN_NAME}Command>
+{
+    private readonly I{MODULE_NAME}RepositoryBase<{DOMAIN_NAME}, Guid> _repository;
+
+    public Create{DOMAIN_NAME}CommandHandler(I{MODULE_NAME}RepositoryBase<{DOMAIN_NAME}, Guid> repository)
+    {
+        _repository = repository;
+    }
+
+    public async Task<Result> Handle(Command.Create{DOMAIN_NAME}Command request, CancellationToken cancellationToken)
+    {
+        // 1. Create domain entity using factory method
+        var entity = {DOMAIN_NAME}.Create(/* parameters */);
+        
+        // 2. Save to repository
+        await _repository.AddAsync(entity, cancellationToken);
+        
+        return Result.Success();
+    }
+}
+```
+
+**File**: `Handlers/Update{DOMAIN_NAME}CommandHandler.cs`
+
+```csharp
+public sealed class Update{DOMAIN_NAME}CommandHandler : ICommandHandler<Command.Update{DOMAIN_NAME}Command>
+{
+    private readonly I{MODULE_NAME}RepositoryBase<{DOMAIN_NAME}, Guid> _repository;
+
+    public Update{DOMAIN_NAME}CommandHandler(I{MODULE_NAME}RepositoryBase<{DOMAIN_NAME}, Guid> repository)
+    {
+        _repository = repository;
+    }
+
+    public async Task<Result> Handle(Command.Update{DOMAIN_NAME}Command request, CancellationToken cancellationToken)
+    {
+        // 1. Find entity by id
+        var entity = await _repository.FindByIdAsync(request.Id) ?? throw new {DOMAIN_NAME}NotFoundException(request.Id);
+
+        // 2. Update domain entity using factory method
+        var entity = {DOMAIN_NAME}.Update(/* parameters */);
+        
+        // 2. Save to repository
+        await _repository.UpdateAsync(entity, cancellationToken);
+        
+        return Result.Success();
+    }
+}
+```
+
+### ✅ 3.3 Validators
+
+**File**: `Validators/Create{DOMAIN_NAME}Validator.cs`
+
+```csharp
+public class Create{DOMAIN_NAME}Validator : AbstractValidator<Command.Create{DOMAIN_NAME}Command>
+{
+    public Create{DOMAIN_NAME}Validator()
+    {
+        RuleFor(x => x.Name)
+            .NotEmpty()
+            .WithMessage("Tên không được để trống")
+            .MaximumLength(200)
+            .WithMessage("Tên không được vượt quá 200 ký tự");
+    }
+}
+```
+
+### ✅ Checklist
+
+- [ ] Tạo **Commands** cho Create, Update, Delete operations
+- [ ] Tạo **Queries** cho GetById và GetAll với pagination
+- [ ] Implement **Command Handlers** với business logic
+- [ ] Implement **Query Handlers** với data retrieval
+- [ ] Tạo **Validators** cho input validation
+- [ ] Tạo **Response DTOs** cho API responses
+
+---
+
+## 🌐 Bước 4: Presentation Layer (HRM.Presentation)
+
+### 🎯 Mục tiêu
+
+Expose REST APIs với proper HTTP methods và status codes.
+
+### 📁 Cấu trúc
+
+```
+HRM.Presentation/Controllers/{API_VERSION}/
+└── {DOMAIN_NAME}Controller.cs
+```
+
+### 🎮 4.1 API Controller
+
+**File**: `Controllers/{API_VERSION}/{DOMAIN_NAME}Controller.cs`
+
+```csharp
+[ApiController]
+[Route("api/v{version:apiVersion}/[controller]")]
+[ApiVersion("{API_VERSION}")]
+public class {DOMAIN_NAME}Controller : ControllerBase
+{
+    private readonly ISender _sender;
+
+    public {DOMAIN_NAME}Controller(ISender sender) => _sender = sender;
+
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] Command.Create{DOMAIN_NAME}Command command)
+    {
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll([FromQuery] Query.Get{DOMAIN_NAME}sQuery query)
+    {
+        var result = await _sender.Send(query);
+        return Ok(result);
+    }
+
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var query = new Query.Get{DOMAIN_NAME}ByIdQuery(id);
+        var result = await _sender.Send(query);
+        return Ok(result);
+    }
+
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> Update(Guid id, [FromBody] Command.Update{DOMAIN_NAME}Command command)
+    {
+        if (id != command.Id)
+            return BadRequest("ID mismatch");
+            
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id)
+    {
+        var command = new Command.Delete{DOMAIN_NAME}Command(id);
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? NoContent() : BadRequest(result);
+    }
+}
+```
+
+### ✅ Checklist
+
+- [ ] Tạo **Controller** với proper routing
+- [ ] Implement **CRUD operations** (Create, Read, Update, Delete)
+- [ ] Sử dụng **proper HTTP methods** (POST, GET, PUT, DELETE)
+- [ ] Return **appropriate HTTP status codes**
+- [ ] Use **MediatR ISender** để dispatch commands/queries
+
+---
+
+## 🔍 Ví Dụ Cụ Thể: Department Domain
+
+### 📋 Yêu cầu
+
+Tạo API quản lý **Department** (Phòng ban) với các tính năng:
+
+- Tạo phòng ban mới
+- Cập nhật thông tin phòng ban
+- Xóa phòng ban
+- Xem danh sách phòng ban
+- Xem chi tiết phòng ban
+
+### 🏗️ Bước 1: Domain Layer
+
+#### 1.1 Department Aggregate Root
+
+**File**: `HRM.Domain/Departments/Department.cs`
+
+```csharp
+using Contacts.Domains.Abstractions;
+using Contacts.Domains.Abstractions.DDD;
+using HRM.Domain.Departments.Events;
+using HRM.Domain.Departments.Rules;
+
+namespace HRM.Domain.Departments;
+
+/// <summary>
+/// Department Aggregate Root - quản lý thông tin phòng ban
+/// </summary>
+public class Department : EventEntityAuditBase<Guid>, IAggregateRoot
+{
+    /// <summary>
+    /// Tên phòng ban
+    /// </summary>
+    public string Name { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Mô tả phòng ban
+    /// </summary>
+    public string? Description { get; private set; }
+
+    /// <summary>
+    /// Mã phòng ban
+    /// </summary>
+    public string Code { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Phòng ban cha (nếu có)
+    /// </summary>
+    public Guid? ParentDepartmentId { get; private set; }
+
+    /// <summary>
+    /// Trạng thái hoạt động
+    /// </summary>
+    public bool IsActive { get; private set; } = true;
+
+    // Constructor for EF Core
+    private Department() { }
+
+    private Department(string name, string code, string? description = null, Guid? parentDepartmentId = null)
+    {
+        CheckRule(new DepartmentNameMustNotBeEmptyRule(name));
+        CheckRule(new DepartmentCodeMustNotBeEmptyRule(code));
+
+        Id = Guid.NewGuid();
+        Name = name.Trim();
+        Code = code.Trim().ToUpperInvariant();
+        Description = description?.Trim();
+        ParentDepartmentId = parentDepartmentId;
+        IsActive = true;
+    }
+
+    /// <summary>
+    /// Factory method để tạo Department mới
+    /// </summary>
+    public static Department Create(string name, string code, string? description = null, Guid? parentDepartmentId = null)
+    {
+        var department = new Department(name, code, description, parentDepartmentId);
+        department.AddDomainEvent(new DepartmentCreatedEvent(department.Id, department.Name, department.Code));
+        return department;
+    }
+
+    /// <summary>
+    /// Cập nhật thông tin phòng ban
+    /// </summary>
+    public void Update(string name, string? description = null, Guid? parentDepartmentId = null)
+    {
+        CheckRule(new DepartmentNameMustNotBeEmptyRule(name));
+
+        Name = name.Trim();
+        Description = description?.Trim();
+        ParentDepartmentId = parentDepartmentId;
+
+        AddDomainEvent(new DepartmentUpdatedEvent(Id, Name));
+    }
+
+    /// <summary>
+    /// Vô hiệu hóa phòng ban
+    /// </summary>
+    public void Deactivate()
+    {
+        IsActive = false;
+        AddDomainEvent(new DepartmentDeactivatedEvent(Id, Name));
+    }
+
+    /// <summary>
+    /// Kích hoạt lại phòng ban
+    /// </summary>
+    public void Activate()
+    {
+        IsActive = true;
+        AddDomainEvent(new DepartmentActivatedEvent(Id, Name));
+    }
+
+    /// <summary>
+    /// Soft delete phòng ban
+    /// </summary>
+    public void Delete()
+    {
+        MarkAsDeleted();
+        AddDomainEvent(new DepartmentDeletedEvent(Id, Name));
+    }
+}
+```
+
+#### 1.2 Domain Events
+
+**File**: `HRM.Domain/Departments/Events/DepartmentCreatedEvent.cs`
+
+```csharp
+using Contacts.Domains.Abstractions.DDD;
+
+namespace HRM.Domain.Departments.Events;
+
+public class DepartmentCreatedEvent : DomainEvent
+{
+    public Guid DepartmentId { get; }
+    public string Name { get; }
+    public string Code { get; }
+    public DateTimeOffset CreatedAt { get; }
+
+    public DepartmentCreatedEvent(Guid departmentId, string name, string code)
+    {
+        DepartmentId = departmentId;
+        Name = name;
+        Code = code;
+        CreatedAt = DateTimeOffset.UtcNow;
+    }
+}
+```
+
+**File**: `HRM.Domain/Departments/Events/DepartmentUpdatedEvent.cs`
+
+```csharp
+using Contacts.Domains.Abstractions.DDD;
+
+namespace HRM.Domain.Departments.Events;
+
+public class DepartmentUpdatedEvent : DomainEvent
+{
+    public Guid DepartmentId { get; }
+    public string Name { get; }
+    public DateTimeOffset UpdatedAt { get; }
+
+    public DepartmentUpdatedEvent(Guid departmentId, string name)
+    {
+        DepartmentId = departmentId;
+        Name = name;
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
+}
+```
+
+#### 1.3 Business Rules
+
+**File**: `HRM.Domain/Departments/Rules/DepartmentNameMustNotBeEmptyRule.cs`
+
+```csharp
+using Contacts.Domains.Abstractions.DDD;
+
+namespace HRM.Domain.Departments.Rules;
+
+public class DepartmentNameMustNotBeEmptyRule : IBusinessRule
+{
+    private readonly string _name;
+
+    public DepartmentNameMustNotBeEmptyRule(string name)
+    {
+        _name = name;
+    }
+
+    public bool IsBroken() => string.IsNullOrWhiteSpace(_name);
+
+    public string Message => "Tên phòng ban không được để trống";
+}
+```
+
+**File**: `HRM.Domain/Departments/Rules/DepartmentCodeMustNotBeEmptyRule.cs`
+
+```csharp
+using Contacts.Domains.Abstractions.DDD;
+
+namespace HRM.Domain.Departments.Rules;
+
+public class DepartmentCodeMustNotBeEmptyRule : IBusinessRule
+{
+    private readonly string _code;
+
+    public DepartmentCodeMustNotBeEmptyRule(string code)
+    {
+        _code = code;
+    }
+
+    public bool IsBroken() => string.IsNullOrWhiteSpace(_code);
+
+    public string Message => "Mã phòng ban không được để trống";
+}
+```
+
+#### 1.5 Exceptions
+
+**File**: `HRM.Domain/Departments/Exceptions/DepartmentNotFoundException.cs`
+
+```csharp
+using Contacts.Domains.Abstractions.Exceptions;
+
+namespace HRM.Domain.Departments.Exceptions;
+
+public class DepartmentNotFoundException : NotFoundException
+{
+    public DepartmentNotFoundException(Guid departmentId)
+        : base($"The department with the id {departmentId} was not found.") { }
+}
+```
+### 💾 Bước 2: Persistence Layer
+
+#### 2.1 Table Names
+
+**File**: `HRM.Persistence/Constants/TableNames.cs`
+
+```csharp
+internal static class TableNames
+{
+    // Department Module
+    internal const string DepartmentSchema = "Department";
+    internal const string Department = nameof(Department);
+}
+```
+
+#### 2.2 Entity Configuration
+
+**File**: `HRM.Persistence/Configurations/DepartmentConfiguration.cs`
+
+```csharp
+using HRM.Domain.Departments;
+using HRM.Persistence.Constants;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace HRM.Persistence.Configurations;
+
+public class DepartmentConfiguration : IEntityTypeConfiguration<Department>
+{
+    public void Configure(EntityTypeBuilder<Department> builder)
+    {
+        builder.ToTable(TableNames.Department, TableNames.DepartmentSchema);
+
+        builder.HasKey(x => x.Id);
+
+        builder.Property(x => x.Name)
+            .HasMaxLength(200)
+            .IsRequired();
+
+        builder.Property(x => x.Code)
+            .HasMaxLength(50)
+            .IsRequired();
+
+        builder.HasIndex(x => x.Code)
+            .IsUnique()
+            .HasDatabaseName("IX_Department_Code");
+
+        builder.Property(x => x.Description)
+            .HasMaxLength(500);
+
+        builder.Property(x => x.IsActive)
+            .IsRequired()
+            .HasDefaultValue(true);
+
+        // Self-referencing relationship for parent department
+        builder.HasOne<Department>()
+            .WithMany()
+            .HasForeignKey(x => x.ParentDepartmentId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Audit fields configuration sẽ được inherit từ EntityAuditBase
+    }
+}
+```
+
+#### 2.3 ApplicationDbContext
+
+**File**: `HRM.Persistence/ApplicationDbContext.cs`
+
+```csharp
+public sealed class ApplicationDbContext : DbContext
+{
+    // Department Module
+    public DbSet<Domain.Departments.Department> Departments { get; set; }
+}
+```
+
+### ⚡ Bước 3: Application Layer
+
+#### 3.1 Commands & Queries
+
+**File**: `HRM.Application/UserCases/V1/Department/Commands/Command.cs`
+
+```csharp
+using Contacts.Abstractions.Message;
+
+namespace HRM.Application.UserCases.V1.Department.Commands;
+
+public static class Command
+{
+    public record CreateDepartmentCommand(
+        string Name,
+        string Code,
+        string? Description = null,
+        Guid? ParentDepartmentId = null) : ICommand;
+
+    public record UpdateDepartmentCommand(
+        Guid Id,
+        string Name,
+        string? Description = null,
+        Guid? ParentDepartmentId = null) : ICommand;
+
+    public record DeleteDepartmentCommand(Guid Id) : ICommand;
+
+    public record DeactivateDepartmentCommand(Guid Id) : ICommand;
+
+    public record ActivateDepartmentCommand(Guid Id) : ICommand;
+}
+```
+
+**File**: `HRM.Application/UserCases/V1/Department/Queries/Query.cs`
+
+```csharp
+using Contacts.Abstractions.Message;
+using Contacts.Abstractions.Shared;
+using Contacts.Enumerations;
+
+namespace HRM.Application.UserCases.V1.Department.Queries;
+
+public static class Query
+{
+    public record GetDepartmentsQuery(
+        string? SearchTerm,
+        string? SortColumn,
+        SortOrder? SortOrder,
+        bool? IsActive,
+        int PageIndex,
+        int PageSize) : IQuery<PagedResult<Response.DepartmentResponse>>;
+
+    public record GetDepartmentByIdQuery(Guid Id) : IQuery<Response.DepartmentResponse>;
+
+    public record GetDepartmentHierarchyQuery() : IQuery<List<Response.DepartmentTreeResponse>>;
+}
+```
+
+#### 3.2 Response DTOs
+
+**File**: `HRM.Application/UserCases/V1/Department/Response.cs`
+
+```csharp
+namespace HRM.Application.UserCases.V1.Department;
+
+public static class Response
+{
+    public record DepartmentResponse(
+        Guid Id,
+        string Name,
+        string Code,
+        string? Description,
+        Guid? ParentDepartmentId,
+        string? ParentDepartmentName,
+        bool IsActive,
+        DateTimeOffset CreatedDate,
+        DateTimeOffset? ModifiedDate);
+
+    public record DepartmentTreeResponse(
+        Guid Id,
+        string Name,
+        string Code,
+        bool IsActive,
+        List<DepartmentTreeResponse> Children);
+}
+```
+
+#### 3.3 Command Handlers
+
+**File**: `HRM.Application/UserCases/V1/Department/Handlers/CreateDepartmentCommandHandler.cs`
+
+```csharp
+using Contacts.Abstractions.Message;
+using Contacts.Abstractions.Shared;
+using HRM.Application.UserCases.V1.Department.Commands;
+using HRM.Persistence.Repositories;
+
+namespace HRM.Application.UserCases.V1.Department.Handlers;
+
+public sealed class CreateDepartmentCommandHandler : ICommandHandler<Command.CreateDepartmentCommand>
+{
+    private readonly IHrmRepositoryBase<Domain.Departments.Department, Guid> _departmentRepository;
+
+    public CreateDepartmentCommandHandler(
+        IHrmRepositoryBase<Domain.Departments.Department, Guid> departmentRepository)
+    {
+        _departmentRepository = departmentRepository;
+    }
+
+    public async Task<Result> Handle(Command.CreateDepartmentCommand request, CancellationToken cancellationToken)
+    {
+        // Check if department code already exists
+        var existingDepartment = await _departmentRepository.FindSingleAsync(
+            x => x.Code == request.Code.Trim().ToUpperInvariant(), 
+            cancellationToken);
+
+        if (existingDepartment != null)
+        {
+            return Result.Failure("Mã phòng ban đã tồn tại");
+        }
+
+        // Validate parent department if provided
+        if (request.ParentDepartmentId.HasValue)
+        {
+            var parentDepartment = await _departmentRepository.FindByIdAsync(
+                request.ParentDepartmentId.Value, cancellationToken);
+                
+            if (parentDepartment == null)
+            {
+                return Result.Failure("Phòng ban cha không tồn tại");
+            }
+        }
+
+        // Create new department
+        var department = Domain.Departments.Department.Create(
+            request.Name,
+            request.Code,
+            request.Description,
+            request.ParentDepartmentId);
+
+        await _departmentRepository.AddAsync(department, cancellationToken);
+
+        return Result.Success();
+    }
+}
+```
+
+#### 3.4 Query Handlers
+
+**File**: `HRM.Application/UserCases/V1/Department/Handlers/GetDepartmentsQueryHandler.cs`
+
+```csharp
+using Contacts.Abstractions.Message;
+using Contacts.Abstractions.Shared;
+using Contacts.Extensions;
+using HRM.Application.UserCases.V1.Department.Queries;
+using HRM.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
+
+namespace HRM.Application.UserCases.V1.Department.Handlers;
+
+public sealed class GetDepartmentsQueryHandler : IQueryHandler<Query.GetDepartmentsQuery, PagedResult<Response.DepartmentResponse>>
+{
+    private readonly IHrmRepositoryBase<Domain.Departments.Department, Guid> _departmentRepository;
+
+    public GetDepartmentsQueryHandler(
+        IHrmRepositoryBase<Domain.Departments.Department, Guid> departmentRepository)
+    {
+        _departmentRepository = departmentRepository;
+    }
+
+    public async Task<PagedResult<Response.DepartmentResponse>> Handle(Query.GetDepartmentsQuery request, CancellationToken cancellationToken)
+    {
+        var query = _departmentRepository.FindAll();
+
+        // Apply filters
+        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
+        {
+            query = query.Where(x => x.Name.Contains(request.SearchTerm) || 
+                                   x.Code.Contains(request.SearchTerm));
+        }
+
+        if (request.IsActive.HasValue)
+        {
+            query = query.Where(x => x.IsActive == request.IsActive.Value);
+        }
+
+        // Apply sorting
+        if (!string.IsNullOrWhiteSpace(request.SortColumn))
+        {
+            query = query.ApplySorting(request.SortColumn, request.SortOrder);
+        }
+        else
+        {
+            query = query.OrderBy(x => x.Name);
+        }
+
+        // Apply pagination and projection
+        var departments = await query
+            .Skip((request.PageIndex - 1) * request.PageSize)
+            .Take(request.PageSize)
+            .Select(x => new Response.DepartmentResponse(
+                x.Id,
+                x.Name,
+                x.Code,
+                x.Description,
+                x.ParentDepartmentId,
+                null, // ParentDepartmentName - có thể join để lấy
+                x.IsActive,
+                x.CreatedDate,
+                x.ModifiedDate))
+            .ToListAsync(cancellationToken);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        return new PagedResult<Response.DepartmentResponse>(departments, totalCount, request.PageIndex, request.PageSize);
+    }
+}
+```
+
+#### 3.5 Validators
+
+**File**: `HRM.Application/UserCases/V1/Department/Validators/CreateDepartmentValidator.cs`
+
+```csharp
+using FluentValidation;
+using HRM.Application.UserCases.V1.Department.Commands;
+
+namespace HRM.Application.UserCases.V1.Department.Validators;
+
+public class CreateDepartmentValidator : AbstractValidator<Command.CreateDepartmentCommand>
+{
+    public CreateDepartmentValidator()
+    {
+        RuleFor(x => x.Name)
+            .NotEmpty()
+            .WithMessage("Tên phòng ban không được để trống")
+            .MaximumLength(200)
+            .WithMessage("Tên phòng ban không được vượt quá 200 ký tự");
+
+        RuleFor(x => x.Code)
+            .NotEmpty()
+            .WithMessage("Mã phòng ban không được để trống")
+            .MaximumLength(50)
+            .WithMessage("Mã phòng ban không được vượt quá 50 ký tự")
+            .Matches("^[A-Z0-9_]+$")
+            .WithMessage("Mã phòng ban chỉ được chứa chữ hoa, số và dấu gạch dưới");
+
+        RuleFor(x => x.Description)
+            .MaximumLength(500)
+            .WithMessage("Mô tả không được vượt quá 500 ký tự")
+            .When(x => !string.IsNullOrEmpty(x.Description));
+    }
+}
+```
+
+### 🌐 Bước 4: Presentation Layer
+
+#### 4.1 Department Controller
+
+**File**: `HRM.Presentation/Controllers/V1/DepartmentController.cs`
+
+```csharp
+using Asp.Versioning;
+using HRM.Application.UserCases.V1.Department.Commands;
+using HRM.Application.UserCases.V1.Department.Queries;
+using MediatR;
+using Microsoft.AspNetCore.Mvc;
+
+namespace HRM.Presentation.Controllers.V1;
+
+[ApiController]
+[Route("api/v{version:apiVersion}/[controller]")]
+[ApiVersion("1.0")]
+public class DepartmentController : ControllerBase
+{
+    private readonly ISender _sender;
+
+    public DepartmentController(ISender sender) => _sender = sender;
+
+    /// <summary>
+    /// Tạo phòng ban mới
+    /// </summary>
+    [HttpPost]
+    public async Task<IActionResult> CreateDepartment([FromBody] Command.CreateDepartmentCommand command)
+    {
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Lấy danh sách phòng ban với phân trang
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GetDepartments([FromQuery] Query.GetDepartmentsQuery query)
+    {
+        var result = await _sender.Send(query);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Lấy thông tin chi tiết phòng ban theo ID
+    /// </summary>
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetDepartmentById(Guid id)
+    {
+        var query = new Query.GetDepartmentByIdQuery(id);
+        var result = await _sender.Send(query);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Lấy cây phòng ban (hierarchy)
+    /// </summary>
+    [HttpGet("hierarchy")]
+    public async Task<IActionResult> GetDepartmentHierarchy()
+    {
+        var query = new Query.GetDepartmentHierarchyQuery();
+        var result = await _sender.Send(query);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Cập nhật thông tin phòng ban
+    /// </summary>
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> UpdateDepartment(Guid id, [FromBody] Command.UpdateDepartmentCommand command)
+    {
+        if (id != command.Id)
+            return BadRequest("ID không khớp");
+
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Vô hiệu hóa phòng ban
+    /// </summary>
+    [HttpPatch("{id:guid}/deactivate")]
+    public async Task<IActionResult> DeactivateDepartment(Guid id)
+    {
+        var command = new Command.DeactivateDepartmentCommand(id);
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Kích hoạt lại phòng ban
+    /// </summary>
+    [HttpPatch("{id:guid}/activate")]
+    public async Task<IActionResult> ActivateDepartment(Guid id)
+    {
+        var command = new Command.ActivateDepartmentCommand(id);
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// Xóa phòng ban (soft delete)
+    /// </summary>
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> DeleteDepartment(Guid id)
+    {
+        var command = new Command.DeleteDepartmentCommand(id);
+        var result = await _sender.Send(command);
+        return result.IsSuccess ? NoContent() : BadRequest(result);
+    }
+}
+```
+
+---
+
+## 🚀 Migration và Testing
+
+### 📝 Tạo Migration
+
+```bash
+cd src/Services/HRM/HRM.Persistence
+dotnet ef migrations add AddDepartmentModule --startup-project ../HRM.API
+dotnet ef database update --startup-project ../HRM.API
+```
+
+### ✅ Testing APIs
+
+```bash
+# Tạo phòng ban
+POST /api/v1/department
+{
+    "name": "Phòng Kỹ Thuật",
+    "code": "IT",
+    "description": "Phòng ban phụ trách công nghệ thông tin"
+}
+
+# Lấy danh sách phòng ban
+GET /api/v1/department?pageIndex=1&pageSize=10&searchTerm=IT
+
+# Lấy chi tiết phòng ban
+GET /api/v1/department/{id}
+
+# Cập nhật phòng ban
+PUT /api/v1/department/{id}
+{
+    "id": "{id}",
+    "name": "Phòng Công Nghệ Thông Tin",
+    "description": "Phòng CNTT cập nhật"
+}
+
+# Xóa phòng ban
+DELETE /api/v1/department/{id}
+```
+
+---
+
+## 🎯 Tổng Kết
+
+### ✅ Checklist Hoàn Thành
+
+**Domain Layer**:
+
+- [x] Aggregate Root với business logic
+- [x] Domain Events cho side effects
+- [x] Business Rules cho validation
+- [x] Factory methods và encapsulation
+
+**Persistence Layer**:
+
+- [x] Entity Framework configurations
+- [x] Table names và schema
+- [x] Database relationships
+- [x] Migration files
+
+**Application Layer**:
+
+- [x] CQRS Commands và Queries
+- [x] Command/Query Handlers
+- [x] FluentValidation rules
+- [x] Response DTOs
+
+**Presentation Layer**:
+
+- [x] REST API endpoints
+- [x] Proper HTTP methods
+- [x] API versioning
+- [x] Request/Response mapping
+
+### 🎊 Kết Quả
+
+Bạn đã có một API hoàn chỉnh cho Department domain với:
+
+- **Rich Domain Model** với business logic
+- **Clean Architecture** với separation of concerns
+- **CQRS Pattern** với commands và queries
+- **RESTful APIs** với proper HTTP semantics
+- **Validation** ở tất cả các layers
+- **Domain Events** cho loose coupling
+- **Soft Delete** và **Audit Tracking**
+
+### 🔄 Quy Trình Phát Triển
+
+1. **Phân tích requirements** → Định nghĩa domain
+2. **Thiết kế domain model** → Entities, events, rules  
+3. **Cấu hình persistence** → EF configurations
+4. **Implement use cases** → CQRS handlers
+5. **Expose APIs** → REST controllers
+6. **Testing** → Unit tests và integration tests
+7. **Documentation** → API documentation

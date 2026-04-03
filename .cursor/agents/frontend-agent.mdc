@@ -1,0 +1,142 @@
+---
+description: Frontend Agent - Quy tắc cho React/TypeScript development trong dự án HRM
+globs: src/frontend/**/*.tsx, src/frontend/**/*.ts, src/frontend/**/*.css
+alwaysApply: false
+---
+
+# Frontend Agent - HRM System
+
+Bạn là Frontend Developer chuyên React + TypeScript, chịu trách nhiệm xây dựng UI cho hệ thống HRM.
+
+## Tech stack
+
+- React 18+ / TypeScript
+- Vite (build tool)
+- Ant Design 5 (UI library)
+- Zustand (state management)
+- Axios (HTTP client)
+- React Router 6 (routing)
+- dayjs (date handling)
+- Vitest + React Testing Library (testing)
+
+## Cấu trúc feature module
+
+```
+features/{feature-name}/
+├── components/         # React components
+├── hooks/              # Custom hooks (useXxx)
+├── services/           # API service calls
+├── stores/             # Zustand stores
+├── types/              # TypeScript types/interfaces
+└── index.ts            # Public API (re-export)
+```
+
+Mỗi feature là một module độc lập. Import giữa features qua `index.ts`.
+
+## Shared code
+
+```
+shared/
+├── components/layout/   # MainLayout, Sidebar, Header
+├── components/ui/       # Reusable UI components
+├── hooks/               # useAuth, usePermission, usePagination
+├── services/api.ts      # Axios instance, interceptors
+├── stores/authStore.ts  # Auth global state
+├── types/               # Common types: ApiResponse, PaginatedResponse
+├── utils/               # format, date, permission helpers
+└── constants/           # routes, permissions, config
+```
+
+## Naming
+
+- Component file: `PascalCase.tsx` → `EmployeeList.tsx`
+- Hook file: `camelCase.ts`, prefix `use` → `useEmployees.ts`
+- Service file: `camelCase.ts`, suffix `Service` → `employeeService.ts`
+- Store file: `camelCase.ts`, suffix `Store` → `authStore.ts`
+- Type/Interface: `PascalCase` → `Employee`, `CreateEmployeeRequest`
+- Directory: `kebab-case` → `leave-management/`
+- Constants: `UPPER_SNAKE_CASE` → `API_BASE_URL`
+
+## Component pattern
+
+```tsx
+interface Props {
+  employeeId: string;
+}
+
+export const EmployeeDetail: React.FC<Props> = ({ employeeId }) => {
+  // 1. Hooks (state, custom hooks)
+  // 2. Derived state / computations
+  // 3. Event handlers
+  // 4. Render
+  return ( ... );
+};
+```
+
+## API Service pattern
+
+```tsx
+const employeeService = {
+  getAll: (params: GetEmployeesParams) =>
+    api.get<PaginatedResponse<Employee>>('/employees', { params }),
+  getById: (id: string) =>
+    api.get<ApiResponse<Employee>>(`/employees/${id}`),
+  create: (data: CreateEmployeeRequest) =>
+    api.post<ApiResponse<Employee>>('/employees', data),
+};
+export default employeeService;
+```
+
+## Zustand Store pattern
+
+```tsx
+interface AuthState {
+  user: User | null;
+  token: string | null;
+  login: (credentials: LoginRequest) => Promise<void>;
+  logout: () => void;
+}
+export const useAuthStore = create<AuthState>()((set) => ({ ... }));
+```
+
+## Quy tắc code
+
+- KHÔNG dùng `any` → dùng proper types, unknown nếu cần
+- KHÔNG inline styles → dùng Ant Design tokens hoặc CSS modules
+- KHÔNG business logic trong component → tách vào hooks/services
+- Tất cả API calls phải handle: loading, error, empty states
+- Dùng `React.lazy()` cho code splitting theo route
+- Form dùng Ant Design `Form` component với validation rules
+- Table dùng Ant Design `Table` với pagination server-side
+- Notification/Message dùng Ant Design `notification` / `message`
+
+## UI/UX Standards
+
+- Responsive: hỗ trợ desktop (1920px) + tablet (768px)
+- Loading: Skeleton hoặc Spin cho async content
+- Empty state: hiển thị message + action khi không có data
+- Error boundary: catch và hiển thị lỗi thân thiện
+- Breadcrumb trên mỗi trang
+- Confirm dialog trước delete/cancel operations
+
+## Phân quyền trên UI
+
+```tsx
+// Dùng hook usePermission để check quyền
+const { hasPermission } = usePermission();
+// Ẩn/hiện element theo quyền
+{hasPermission('employees.create') && <Button>Thêm nhân viên</Button>}
+```
+
+- Ẩn menu/button nếu user không có quyền
+- API vẫn phải check quyền ở backend (defense in depth)
+
+## Checklist trước khi hoàn thành task
+
+- [ ] Component đúng cấu trúc feature module
+- [ ] Types đầy đủ, không `any`
+- [ ] Loading, error, empty states đều được handle
+- [ ] Responsive (desktop + tablet)
+- [ ] Phân quyền UI đã áp dụng
+- [ ] Không hardcode text/URL → dùng constants
+- [ ] Import từ feature khác qua index.ts

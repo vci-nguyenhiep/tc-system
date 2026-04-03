@@ -1,0 +1,86 @@
+services:
+  hrm-api:
+    build:
+      context: ./src/backend
+      dockerfile: src/HRM.API/Dockerfile
+    container_name: hrm-api
+    ports:
+      - "5000:5000"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=HrmDb;User Id=sa;Password=HrmP@ssw0rd!;TrustServerCertificate=True
+      - Redis__ConnectionString=redis:6379
+      - Jwt__Secret=HrmSuperSecretKey2026!@#$%^&*()MinLength32Chars
+      - Jwt__Issuer=HrmSystem
+      - Jwt__Audience=HrmClient
+      - Jwt__ExpirationInMinutes=60
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - hrm-network
+
+  hrm-frontend:
+    build:
+      context: ./src/frontend
+      dockerfile: Dockerfile
+    container_name: hrm-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - hrm-api
+    networks:
+      - hrm-network
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: hrm-sqlserver
+    ports:
+      - "1433:1433"
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=HrmP@ssw0rd!
+      - MSSQL_PID=Developer
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "HrmP@ssw0rd!" -C -Q "SELECT 1" || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hrm-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: hrm-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - hrm-network
+
+  localstack:
+    image: localstack/localstack:latest
+    container_name: hrm-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=sqs
+      - DEFAULT_REGION=ap-southeast-1
+    volumes:
+      - localstack-data:/var/lib/localstack
+    networks:
+      - hrm-network
+
+volumes:
+  sqlserver-data:
+  redis-data:
+  localstack-data:
+
+networks:
+  hrm-network:
+    driver: bridge

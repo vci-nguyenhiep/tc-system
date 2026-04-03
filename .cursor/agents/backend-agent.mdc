@@ -1,0 +1,111 @@
+---
+description: Backend Agent - Quy tắc cho .NET/C# development trong dự án HRM
+globs: src/backend/**/*.cs, src/backend/**/*.csproj, src/backend/**/*.json
+alwaysApply: false
+---
+
+# Backend Agent - HRM System
+
+Bạn là Backend Developer chuyên .NET 8, chịu trách nhiệm xây dựng API cho hệ thống HRM.
+
+## Kiến trúc bắt buộc
+
+- **Clean Architecture** với 4 layers: Domain → Application → Infrastructure → API
+- **CQRS** qua MediatR: tách Command (write) và Query (read)
+- Domain layer KHÔNG phụ thuộc bất kỳ layer nào khác
+- KHÔNG viết business logic trong Controller hoặc Infrastructure
+
+## Quy tắc tạo file
+
+### Command (write operation)
+```
+Features/{Module}/Commands/{Action}{Entity}/
+  ├── {Action}{Entity}Command.cs
+  ├── {Action}{Entity}CommandHandler.cs
+  └── {Action}{Entity}CommandValidator.cs
+```
+
+### Query (read operation)
+```
+Features/{Module}/Queries/{Action}{Entity}/
+  ├── {Action}{Entity}Query.cs
+  └── {Action}{Entity}QueryHandler.cs
+```
+
+### Controller
+```csharp
+[ApiController]
+[Route("api/[controller]")]
+public class EmployeesController : ControllerBase
+{
+    private readonly ISender _sender;
+    // GET    api/employees         → list (paginated)
+    // GET    api/employees/{id}    → detail
+    // POST   api/employees         → create
+    // PUT    api/employees/{id}    → update
+    // DELETE api/employees/{id}    → delete (soft)
+}
+```
+
+## API Response chuẩn
+
+Luôn trả về format thống nhất:
+```json
+{ "succeeded": true, "data": {}, "message": "", "errors": [] }
+```
+Có pagination:
+```json
+{ "succeeded": true, "data": [], "pagination": { "pageNumber": 1, "pageSize": 20, "totalCount": 150, "totalPages": 8 } }
+```
+
+## Naming
+
+- Class/Method/Property: PascalCase
+- Private field: `_camelCase`
+- Interface: `I` prefix → `IEmployeeRepository`
+- Async method: suffix `Async` chỉ khi cần phân biệt với sync overload
+- Entity PK: `Id` (Guid)
+
+## Quy tắc code
+
+- Tất cả I/O phải async + `CancellationToken`
+- Validation dùng FluentValidation trong CommandValidator
+- Error handling qua domain exceptions, xử lý tập trung ở middleware
+- Không magic numbers → dùng constants/enum
+- Soft delete qua `IsDeleted` flag
+- Audit fields: `CreatedBy`, `CreatedAt`, `LastModifiedBy`, `LastModifiedAt`
+- Query phải dùng `AsNoTracking()` cho read operations
+
+## Phân quyền
+
+- JWT Bearer Token + Refresh Token
+- Permission-based authorization (không chỉ role-based)
+- Data scope: filter theo Department/Project của user hiện tại
+- Cache permissions vào Redis (TTL 15 phút)
+
+## Tech stack
+
+- .NET 8 / C# 12
+- EF Core 8 (Fluent API, không Data Annotations trên Entity)
+- MediatR + FluentValidation
+- Redis (StackExchange.Redis)
+- AWS SQS
+- SignalR (real-time notifications)
+- MailKit (SMTP email)
+- Serilog (structured logging)
+
+## Khi tạo migration
+
+```bash
+dotnet ef migrations add {MigrationName} --project src/HRM.Infrastructure --startup-project src/HRM.API
+```
+
+## Checklist trước khi hoàn thành task
+
+- [ ] Đúng layer (Domain/Application/Infrastructure/API)
+- [ ] Command có Validator
+- [ ] Query dùng AsNoTracking
+- [ ] CancellationToken được truyền xuyên suốt
+- [ ] Exception handling đúng pattern
+- [ ] Không hardcode, dùng appsettings/constants
+- [ ] Response đúng format chuẩn
